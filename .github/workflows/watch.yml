@@ -25,10 +25,8 @@ jobs:
     concurrency:
       group: watcher
       cancel-in-progress: false
-    container: mcr.microsoft.com/playwright:v1.56.1-noble
     env:
-      TZ: Europe/Berlin
-      HOME: /root
+      TZ: Europe/London
     steps:
       # Set the repository variable WATCHER_PAUSED to 'true' to stop watching.
       - name: Check the watcher is switched on
@@ -36,17 +34,18 @@ jobs:
         run: echo "on=${{ vars.WATCHER_PAUSED == 'true' && 'false' || 'true' }}" >> "$GITHUB_OUTPUT"
       - uses: actions/checkout@v4
         if: steps.active.outputs.on == 'true'
-      - run: npm ci --no-audit --no-fund
+      - uses: actions/setup-node@v4
         if: steps.active.outputs.on == 'true'
+        with: { node-version: 22 }
       - name: Pass Bing Webmaster numbers to the dashboard
         if: steps.active.outputs.on == 'true' && inputs.chain
         continue-on-error: true
         timeout-minutes: 5
         run: node bing-fetch.mjs
         env:
-          SITE_URL: ${{ vars.SITE_URL || 'https://neuschwansteincastleticketalerts.com' }}
+          SITE_URL: ${{ vars.SITE_URL || 'https://BIGBEN_DOMAIN' }}
           WATCHER_TOKEN: ${{ secrets.WATCHER_TOKEN }}
-      - name: Check for open tours (every 3 minutes)
+      - name: Check for open Big Ben tour slots (every 3 minutes)
         if: steps.active.outputs.on == 'true'
         # A step timeout (unlike the job timeout) still lets "Start the next run" go ahead.
         timeout-minutes: 58
@@ -54,7 +53,7 @@ jobs:
         env:
           RUN_MINUTES: ${{ inputs.chain && '50' || '1' }}
           INTERVAL_SECONDS: '180'
-          SITE_URL: ${{ vars.SITE_URL || 'https://neuschwansteincastleticketalerts.com' }}
+          SITE_URL: ${{ vars.SITE_URL || 'https://BIGBEN_DOMAIN' }}
           WATCHER_TOKEN: ${{ secrets.WATCHER_TOKEN }}
       - name: Start the next run
         if: always() && inputs.chain && steps.active.outputs.on == 'true'
