@@ -43,7 +43,7 @@ jobs:
         timeout-minutes: 5
         run: node bing-fetch.mjs
         env:
-          SITE_URL: ${{ vars.SITE_URL || 'https://BIGBEN_DOMAIN' }}
+          SITE_URL: ${{ vars.SITE_URL || 'https://bigbenticketalerts.com' }}
           WATCHER_TOKEN: ${{ secrets.WATCHER_TOKEN }}
       - name: Check for open Big Ben tour slots (every 3 minutes)
         if: steps.active.outputs.on == 'true'
@@ -53,7 +53,7 @@ jobs:
         env:
           RUN_MINUTES: ${{ inputs.chain && '50' || '1' }}
           INTERVAL_SECONDS: '180'
-          SITE_URL: ${{ vars.SITE_URL || 'https://BIGBEN_DOMAIN' }}
+          SITE_URL: ${{ vars.SITE_URL || 'https://bigbenticketalerts.com' }}
           WATCHER_TOKEN: ${{ secrets.WATCHER_TOKEN }}
       - name: Start the next run
         if: always() && inputs.chain && steps.active.outputs.on == 'true'
