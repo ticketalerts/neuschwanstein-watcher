@@ -3,6 +3,7 @@
 // loads when you pick a day) how many Big Ben tour tickets are left in each time slot, and reports back.
 // The site decides who to email.
 const SHOP = 'https://tickets.parliament.uk/timeslot/api/showsforday/big-ben-tour?selectedDate=';
+const CONFIG = 'https://tickets.parliament.uk/timeslot/api/calendarconfig/big-ben-tour';   // firstDate, lastDate on sale
 const UA = 'Mozilla/5.0 (X11; Linux x86_64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/130 Safari/537.36';
 const RUN_MINUTES = Number(process.env.RUN_MINUTES || 0);   // 0 = check once
 const INTERVAL_SECONDS = Number(process.env.INTERVAL_SECONDS || 180);
@@ -31,34 +32,38 @@ function londonMs(local) {
   return Date.parse(local + 'Z');
 }
 
-// The shop's answer for one day -> slots with tickets left (sold-out slots are left out, like the site expects).
-// Stable id: 1, date, time, 1 (same shape as before, fits a JS number).
-function parseSlots(groups, iso) {
+// The shop's answer for one day -> every tour slot, sold out or with tickets left (the site tracks comebacks).
+// A day after the last date on sale is 'not on sale yet' (the site keeps it pickable); an empty day before it has no tours.
+// Stable id: 1, date, time, 1 (fits a JS number).
+function parseSlots(groups, iso, lastOnSale = '9999') {
   const out = [];
-  let total = 0;
   for (const g of Array.isArray(groups) ? groups : []) for (const t of g.timeSlots || []) {
     if (!t.starts || !t.starts.startsWith(iso)) continue;
-    total++;
-    const left = Number(t.overallAvailability) || 0;
-    if (left <= 0) continue;
+    const left = Math.max(0, Number(t.overallAvailability) || 0);
     out.push({
       id: Number(`1${iso.replace(/-/g, '')}${t.starts.slice(11, 16).replace(':', '')}1`),
       castle: 'N', lang: 'en', startDate: new Date(londonMs(t.starts.slice(0, 19))).toISOString(),
-      status: 'available', availableTickets: left,
+      status: left ? 'available' : 'soldout', availableTickets: left,
     });
   }
-  return { events: out, ...(out.length ? {} : { note: total ? 'sold out' : 'no tours (closed or not on sale yet)' }) };
+  if (!out.length && iso > lastOnSale) return { events: [], notOnSale: true, note: 'not on sale yet' };
+  return { events: out, ...(out.some(e => e.availableTickets) ? {} : { note: out.length ? 'sold out' : 'no tours' }) };
+}
+
+async function getJson(url) {
+  const r = await fetch(url, { headers: { 'user-agent': UA, accept: 'application/json' }, signal: AbortSignal.timeout(30000) });
+  if (!r.ok) throw new Error(`shop answered ${r.status}`);
+  return r.json();
 }
 
 async function checkDates(dates) {
   const out = {};
-  let errors = 0;
+  let errors = 0, lastOnSale;
+  try { lastOnSale = String((await getJson(CONFIG)).lastDate || '').slice(0, 10) || undefined; } catch (err) { console.log('sale window unknown:', err.message); }
   for (const iso of dates) {
     try {
       const [y, m, d] = iso.split('-').map(Number);
-      const r = await fetch(SHOP + `${y}-${m}-${d}`, { headers: { 'user-agent': UA, accept: 'application/json' }, signal: AbortSignal.timeout(30000) });
-      if (!r.ok) throw new Error(`shop answered ${r.status}`);
-      out[iso] = parseSlots(await r.json(), iso);
+      out[iso] = parseSlots(await getJson(SHOP + `${y}-${m}-${d}`), iso, lastOnSale);
     } catch (err) { errors++; console.log(iso, 'skipped:', err.message); }
     await sleep(1000);   // be gentle: one request a second, like a person clicking through days
   }
@@ -79,7 +84,7 @@ async function main() {
       if (dates) {
         const result = dates.length ? await checkDates(dates) : {};
         if (!dates.length) console.log(new Date().toISOString(), 'nobody is waiting for a date right now');
-        for (const [iso, r] of Object.entries(result)) console.log(new Date().toISOString(), iso, r.note || r.events.map(e => `${e.startDate.slice(11, 16)}Z ${e.availableTickets}`).join(' | '));
+        for (const [iso, r] of Object.entries(result)) console.log(new Date().toISOString(), iso, r.events.map(e => `${e.startDate.slice(11, 16)}Z ${e.availableTickets}`).join(' | ') + (r.note ? ` (${r.note})` : ''));
         let r = await site('/api/watcher/report', { results: result });
         console.log(`site: ${r.opened} slot(s) opened, ${r.queued} alert email(s) queued, ${r.sent} sent, ${r.remaining} waiting`);
         for (let i = 0; i < 20 && r.remaining > 0 && r.sent > 0; i++) r = await site('/api/watcher/flush', {});
