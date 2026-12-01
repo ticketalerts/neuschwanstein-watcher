@@ -23,3 +23,22 @@ test('sold out, no tours, and not on sale yet', () => {
   assert.deepStrictEqual(parseSlots([], '2026-12-25', '2027-02-27'), { events: [], note: 'no tours' });
   assert.deepStrictEqual(parseSlots([], '2027-03-15', '2027-02-27'), { events: [], notOnSale: true, note: 'not on sale yet' });
 });
+
+test('promo-code-only days: slots with tickets left become code, public days stay available', async () => {
+  const { markCodeOnly, publicSale } = require('../watch.js');
+  // Trimmed from the shop's slot pages of 1 Dec 2026 (15 Dec 9:45 public, 4 Mar 9:45 promo code only).
+  const both = '<h2>Use Code</h2><p>Some or all of the items for this event require you to enter a promotional code.</p>';
+  const pub = both + '<label class="visually-hidden">Quantity selection for ticket type BIG BEN TOUR: ADULT</label>', code = both;
+  assert.strictEqual(publicSale(pub), true);
+  assert.strictEqual(publicSale(code), false);
+  const day = () => parseSlots([{ timeSlots: [slot('2027-03-04T09:45:00', 16), slot('2027-03-04T10:45:00', 0)].map(t => ({ ...t, fullUrl: 'https://shop/x' })) }], '2027-03-04');
+  const real = global.fetch;
+  try {
+    global.fetch = async () => ({ ok: true, text: async () => code });
+    const r = await markCodeOnly(day());
+    assert.deepStrictEqual(r.events.map(e => e.status), ['code', 'soldout']);
+    assert.strictEqual(r.note, 'promo code only');
+    global.fetch = async () => ({ ok: true, text: async () => pub });
+    assert.deepStrictEqual((await markCodeOnly(day())).events.map(e => e.status), ['available', 'soldout']);
+  } finally { global.fetch = real; }
+});
