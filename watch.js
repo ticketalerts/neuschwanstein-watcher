@@ -43,11 +43,26 @@ function parseSlots(groups, iso, lastOnSale = '9999') {
     out.push({
       id: Number(`1${iso.replace(/-/g, '')}${t.starts.slice(11, 16).replace(':', '')}1`),
       castle: 'N', lang: 'en', startDate: new Date(londonMs(t.starts.slice(0, 19))).toISOString(),
-      status: left ? 'available' : 'soldout', availableTickets: left,
+      status: left ? 'available' : 'soldout', availableTickets: left, url: t.fullUrl,
     });
   }
   if (!out.length && iso > lastOnSale) return { events: [], notOnSale: true, note: 'not on sale yet' };
   return { events: out, ...(out.some(e => e.availableTickets) ? {} : { note: out.length ? 'sold out' : 'no tours' }) };
+}
+
+// A month can show up early with tickets left that only MPs and staff can book with a promo code (seen 1 Dec 2026:
+// March listed a week before its public release). The slot's own page then lists no ticket types to pick.
+const publicSale = html => /Quantity selection for ticket type BIG BEN TOUR/i.test(html);
+
+// Slots with tickets left on a day the public can't book yet become 'code' (the site treats them as not open).
+async function markCodeOnly(day) {
+  const open = day.events.filter(e => e.status === 'available');
+  if (!open[0] || !open[0].url) return day;
+  const r = await fetch(open[0].url, { headers: { 'user-agent': UA }, signal: AbortSignal.timeout(30000) });
+  if (!r.ok) throw new Error(`event page answered ${r.status}`);
+  if (publicSale(await r.text())) return day;
+  for (const e of open) e.status = 'code';
+  return { ...day, note: 'promo code only' };
 }
 
 async function getJson(url) {
@@ -64,6 +79,10 @@ async function checkDates(dates) {
     try {
       const [y, m, d] = iso.split('-').map(Number);
       out[iso] = parseSlots(await getJson(SHOP + `${y}-${m}-${d}`), iso, lastOnSale);
+      if (out[iso].events.some(e => e.status === 'available')) {
+        await sleep(1000);
+        out[iso] = await markCodeOnly(out[iso]).catch(err => { console.log(iso, 'public sale check failed:', err.message); return out[iso]; });
+      }
     } catch (err) { errors++; console.log(iso, 'skipped:', err.message); }
     await sleep(1000);   // be gentle: one request a second, like a person clicking through days
   }
@@ -98,4 +117,4 @@ async function main() {
 }
 
 if (require.main === module) main().then(() => process.exit(0), e => { console.error(e); process.exit(1); });
-module.exports = { parseSlots, londonMs, checkDates };
+module.exports = { parseSlots, londonMs, checkDates, publicSale, markCodeOnly };
